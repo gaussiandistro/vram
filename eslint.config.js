@@ -20,7 +20,7 @@ export default [
     },
     rules: {
       "no-console": "warn",
-      "import/no-unresolved": "error",
+      "import/no-unresolved": ["error", { ignore: ["\\?raw$"] }],
     },
   },
   eslintConfigPrettier,

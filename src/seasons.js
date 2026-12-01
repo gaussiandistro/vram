@@ -41,8 +41,12 @@ function isWithinWindow(date, season) {
   return start <= end ? today >= start && today <= end : today >= start || today <= end;
 }
 
+export function isSeasonActive(season, date) {
+  return !season.secret && isWithinWindow(date, season);
+}
+
 export function getActiveSeason(date) {
-  return SEASONS.find((season) => !season.secret && isWithinWindow(date, season)) ?? null;
+  return SEASONS.find((season) => isSeasonActive(season, date)) ?? null;
 }
 
 export function resolveSeasonId(preference, date) {

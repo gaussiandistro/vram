@@ -1,7 +1,6 @@
-import { getLunchChoice } from "./lunchChoice.js";
-import { getCustomName } from "./periodNames.js";
+import { dateKey, secondsFromTime, secondsIntoDay, timeFromSeconds } from "./clock.js";
+import { loadJSON, saveJSON } from "./storage.js";
 import { supabase } from "./supabase.js";
-import { dateKey, secondsFromTime, secondsIntoDay, timeFromSeconds } from "./time.js";
 
 let schedules = {};
 let lunches = {};
@@ -10,7 +9,7 @@ let dayTypes = {};
 let displaySchedules = {};
 let schoolEndSeconds = {};
 
-export function rebuildScheduleIndexes() {
+function rebuildScheduleIndexes() {
   schoolEndSeconds = Object.fromEntries(
     Object.entries(schedules).map(([name, schedule]) => [
       name,
@@ -213,14 +212,6 @@ export function getDisplayDayInfo(now) {
   return { date, type: date && getDayType(date), relation: "next" };
 }
 
-export function getCurrentPeriod(type, seconds) {
-  return (
-    schedules[type]?.find(
-      (period) => seconds >= period.startSeconds && seconds < period.endSeconds
-    ) || null
-  );
-}
-
 export function displayName(block) {
   return getCustomName(block.id) || block.name;
 }
@@ -233,10 +224,68 @@ export function getLunches(type) {
   return lunches[type] || [];
 }
 
-export function getDisplaySchedule(type) {
-  return displaySchedules[type] || [];
-}
-
 export function getSchoolEndSeconds(type) {
   return schoolEndSeconds[type] || 0;
 }
+
+const PERIOD_NAMES_STORAGE_KEY = "vram-period-names";
+
+const MAX_NAME_LENGTH = 100;
+
+let periodNames = loadJSON(PERIOD_NAMES_STORAGE_KEY);
+
+export function getCustomName(blockId) {
+  return periodNames[blockId] || null;
+}
+
+export function setCustomName(blockId, name) {
+  const trimmed = (name || "").trim().slice(0, MAX_NAME_LENGTH);
+
+  if (trimmed) periodNames[blockId] = trimmed;
+  else delete periodNames[blockId];
+
+  saveJSON(PERIOD_NAMES_STORAGE_KEY, periodNames);
+
+  return periodNames[blockId] || null;
+}
+
+const LUNCH_CHOICE_STORAGE_KEY = "vram-lunch-choice";
+
+const LUNCH_IDS = new Set(["A", "B", "C"]);
+
+let lunchChoices = loadJSON(LUNCH_CHOICE_STORAGE_KEY);
+
+function storageKeyFor(dayType) {
+  return dayType === "RAM" ? "White" : dayType;
+}
+
+export function getLunchChoice(dayType) {
+  const choice = lunchChoices[storageKeyFor(dayType)];
+  return LUNCH_IDS.has(choice) ? choice : null;
+}
+
+const LUNCH_GROUP_BY_CODE = {
+  blue: "Blue",
+  white: "White",
+  ram: "RAM",
+  er_white: "ER White",
+};
+
+export function getLunchChoicesByScheduleCode() {
+  return Object.fromEntries(
+    Object.entries(LUNCH_GROUP_BY_CODE).map(([code, dayType]) => [code, getLunchChoice(dayType)])
+  );
+}
+
+export function setLunchChoice(dayType, lunchId) {
+  const key = storageKeyFor(dayType);
+
+  if (LUNCH_IDS.has(lunchId)) lunchChoices[key] = lunchId;
+  else delete lunchChoices[key];
+
+  saveJSON(LUNCH_CHOICE_STORAGE_KEY, lunchChoices);
+
+  return lunchChoices[key] || null;
+}
+
+export const BREAK_END_DATE = "2026-11-24";

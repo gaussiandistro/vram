@@ -13,7 +13,7 @@ function resolveMode() {
   return darkModeQuery.matches ? "dark" : "light";
 }
 
-export function refreshThemeColorMeta() {
+function refreshThemeColorMeta() {
   const background = getComputedStyle(root).getPropertyValue("--background").trim();
 
   if (!background) return;
@@ -39,13 +39,19 @@ export function applyTheme() {
     root.style.removeProperty("--text");
     root.style.removeProperty("--background");
   } else {
+    const background =
+      settings.backgroundImage && settings.backgroundImageColor
+        ? settings.backgroundImageColor
+        : settings.backgroundColor;
+
     if (settings.textColor) root.style.setProperty("--text", settings.textColor);
     else root.style.removeProperty("--text");
 
-    if (settings.backgroundColor) root.style.setProperty("--background", settings.backgroundColor);
+    if (background) root.style.setProperty("--background", background);
     else root.style.removeProperty("--background");
   }
 
+  applyBackgroundLayer();
   refreshThemeColorMeta();
 }
 
@@ -90,4 +96,37 @@ export function initTheme() {
     reloadThemeSettings();
     applyTheme();
   });
+}
+
+let objectUrl = null;
+
+export function setLayerImage(blob) {
+  releaseLayerImage();
+
+  objectUrl = blob ? URL.createObjectURL(blob) : null;
+  applyBackgroundLayer();
+}
+
+export function releaseLayerImage() {
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+
+  objectUrl = null;
+}
+
+export function currentLayerUrl() {
+  return objectUrl;
+}
+
+export function applyBackgroundLayer() {
+  const settings = getThemeSettings();
+
+  if (!settings.backgroundImage || !objectUrl) {
+    root.style.removeProperty("--app-background-image");
+    delete root.dataset.backgroundImage;
+
+    return;
+  }
+
+  root.style.setProperty("--app-background-image", `url("${objectUrl}")`);
+  root.dataset.backgroundImage = "on";
 }

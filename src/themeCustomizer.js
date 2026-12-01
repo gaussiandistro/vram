@@ -1,130 +1,36 @@
+import { initBackgroundImage, resetBackgroundImage } from "./backgroundImage.js";
 import { currentDateTime } from "./clock.js";
+import { createDialog } from "./dialog.js";
+import { byId, elements } from "./elements.js";
 import { INSTALLATION_STORAGE_KEY, resetNotificationSettings } from "./notifications.js";
 import { updateMainTracker } from "./render.js";
-import { isSecretUnlocked } from "./secrets.js";
+import { isSecretUnlocked } from "./supabase.js";
 import { getSeason, SEASONS } from "./seasons.js";
 import { clearStoredSettings } from "./storage.js";
-import { getThemeSettings, replaceThemeSettings, updateThemeSettings } from "./theme.js";
+import {
+  getThemeSettings,
+  hexToRgb,
+  parseColor,
+  resetThemeToMode,
+  rgbToHex,
+  updateThemeSettings,
+} from "./theme.js";
 import { applyTheme } from "./themeApply.js";
 
 const root = document.documentElement;
 
-const resetLight = document.getElementById("themeResetLight");
-const resetDark = document.getElementById("themeResetDark");
-const resetAll = document.getElementById("themeResetAll");
-const resetConfirmOverlay = document.getElementById("resetConfirmOverlay");
-const resetConfirmCancel = document.getElementById("resetConfirmCancel");
-const resetConfirmAccept = document.getElementById("resetConfirmAccept");
-
-function normalizeHex(value) {
-  let hex = value.trim();
-
-  if (!hex.startsWith("#")) {
-    hex = `#${hex}`;
-  }
-
-  if (/^#[0-9a-f]{3}$/i.test(hex)) {
-    hex =
-      "#" +
-      hex
-        .slice(1)
-        .split("")
-        .map((character) => character + character)
-        .join("");
-  }
-
-  if (!/^#[0-9a-f]{6}$/i.test(hex)) {
-    return null;
-  }
-
-  return hex.toLowerCase();
-}
-
-function hexToRgb(hex) {
-  const normalized = normalizeHex(hex);
-  if (!normalized) return null;
-
-  return {
-    r: Number.parseInt(normalized.slice(1, 3), 16),
-    g: Number.parseInt(normalized.slice(3, 5), 16),
-    b: Number.parseInt(normalized.slice(5, 7), 16),
-  };
-}
-
-function componentToHex(value) {
-  return Number(value).toString(16).padStart(2, "0");
-}
-
-function rgbToHex({ r, g, b }) {
-  return `#${componentToHex(r)}${componentToHex(g)}${componentToHex(b)}`;
-}
-
-function readCssColor(variable) {
-  const value = getComputedStyle(root).getPropertyValue(variable).trim();
-
-  const hex = normalizeHex(value);
-  if (hex) return hexToRgb(hex);
-
-  // Handles formats such as:
-  // rgb(17, 17, 17)
-  // rgb(17 17 17)
-  const numbers = value.match(/[\d.]+/g);
-
-  if (!numbers || numbers.length < 3) {
-    return { r: 0, g: 0, b: 0 };
-  }
-
-  return {
-    r: Math.round(Number(numbers[0])),
-    g: Math.round(Number(numbers[1])),
-    b: Math.round(Number(numbers[2])),
-  };
-}
-
-function relativeLuminance({ r, g, b }) {
-  const toLinear = (value) => {
-    const srgb = value / 255;
-    return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
-  };
-
-  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-}
-
-function contrastRatio(a, b) {
-  const luminanceA = relativeLuminance(a);
-  const luminanceB = relativeLuminance(b);
-
-  return (Math.max(luminanceA, luminanceB) + 0.05) / (Math.min(luminanceA, luminanceB) + 0.05);
-}
-
-// WCAG 2.x AA threshold for normal-sized text.
-const MIN_CONTRAST_RATIO = 4.5;
-
-function updateContrastWarning() {
-  const warning = document.getElementById("themeContrastWarning");
-  if (!warning) return;
-
-  const text = readCssColor("--text");
-  const background = readCssColor("--background");
-
-  const ratio = text && background ? contrastRatio(text, background) : 21;
-  const low = ratio < MIN_CONTRAST_RATIO;
-
-  warning.classList.toggle("hidden", !low);
-
-  if (low) {
-    warning.textContent =
-      `Low contrast (${ratio.toFixed(1)}:1), text may be hard to read. ` +
-      `WCAG recommends a ratio of at least ${MIN_CONTRAST_RATIO}:1.`;
-  }
-}
+const SEASON_LOCKED_SECTIONS = [
+  "textColorSection",
+  "backgroundColorSection",
+  "backgroundImageSection",
+];
 
 function setGoogleFont(fontName, persist = true) {
   const name = fontName.trim();
 
   if (!name) return;
 
-  let link = document.getElementById("customGoogleFont");
+  let link = byId("customGoogleFont");
 
   if (!link) {
     link = document.createElement("link");
@@ -148,118 +54,15 @@ function setGoogleFont(fontName, persist = true) {
 
 function resetGoogleFont() {
   root.style.removeProperty("--font-family");
-  document.getElementById("customGoogleFont")?.remove();
+  byId("customGoogleFont")?.remove();
 
   updateThemeSettings({ font: null });
 
-  const fontInput = document.getElementById("themeFont");
-  if (fontInput) fontInput.value = "";
-}
-
-function setupColorControl({ key, cssVariable, prefix }) {
-  const red = document.getElementById(`${prefix}R`);
-  const green = document.getElementById(`${prefix}G`);
-  const blue = document.getElementById(`${prefix}B`);
-
-  const redOutput = document.getElementById(`${prefix}ROutput`);
-  const greenOutput = document.getElementById(`${prefix}GOutput`);
-  const blueOutput = document.getElementById(`${prefix}BOutput`);
-
-  const hexInput = document.getElementById(`${prefix}Hex`);
-  const swatch = document.getElementById(`${prefix}Swatch`);
-  const preview = document.getElementById(`${prefix}Preview`);
-  const resetButton = document.getElementById(`${prefix}Reset`);
-
-  if (!red || !green || !blue || !hexInput || !redOutput || !greenOutput || !blueOutput) {
-    return;
-  }
-
-  function syncControls(rgb) {
-    red.value = String(rgb.r);
-    green.value = String(rgb.g);
-    blue.value = String(rgb.b);
-
-    redOutput.value = String(rgb.r);
-    greenOutput.value = String(rgb.g);
-    blueOutput.value = String(rgb.b);
-
-    const hex = rgbToHex(rgb);
-    hexInput.value = hex;
-
-    if (swatch) swatch.value = hex;
-
-    if (preview) {
-      preview.style.backgroundColor = hex;
-    }
-  }
-
-  function applyRgb(rgb) {
-    const hex = rgbToHex(rgb);
-
-    root.style.setProperty(cssVariable, hex);
-
-    updateThemeSettings({ [key]: hex });
-    applyTheme();
-
-    syncControls(rgb);
-    updateContrastWarning();
-  }
-
-  function readSliders() {
-    return {
-      r: Number(red.value),
-      g: Number(green.value),
-      b: Number(blue.value),
-    };
-  }
-
-  for (const slider of [red, green, blue]) {
-    slider.addEventListener("input", () => {
-      applyRgb(readSliders());
-    });
-  }
-
-  hexInput.addEventListener("input", () => {
-    const rgb = hexToRgb(hexInput.value);
-
-    if (!rgb) return;
-
-    applyRgb(rgb);
-  });
-
-  hexInput.addEventListener("blur", () => {
-    const rgb = hexToRgb(hexInput.value);
-
-    if (rgb) {
-      syncControls(rgb);
-    } else {
-      syncControls(readCssColor(cssVariable));
-    }
-  });
-
-  swatch?.addEventListener("input", () => {
-    const rgb = hexToRgb(swatch.value);
-
-    if (rgb) applyRgb(rgb);
-  });
-
-  resetButton?.addEventListener("click", () => {
-    root.style.removeProperty(cssVariable);
-
-    updateThemeSettings({ [key]: null });
-    applyTheme();
-
-    requestAnimationFrame(() => {
-      syncControls(readCssColor(cssVariable));
-      updateContrastWarning();
-    });
-  });
-
-  syncControls(readCssColor(cssVariable));
+  if (elements.fontInput) elements.fontInput.value = "";
 }
 
 function syncEndingEmphasisControl() {
-  const checkbox = document.getElementById("endingEmphasis");
+  const checkbox = elements.endingEmphasis;
   if (!checkbox) return;
 
   checkbox.checked = getThemeSettings().endingEmphasis !== false;
@@ -270,12 +73,11 @@ function syncEndingEmphasisControl() {
 }
 
 function syncTrackerDisplayControls() {
-  const linearProgress = document.getElementById("linearProgress");
-  const endOfDayCountdown = document.getElementById("endOfDayCountdown");
-  const progressRing = document.getElementById("progressRing");
+  const linearProgress = elements.linearProgress;
+  const endOfDayCountdown = elements.endOfDayCountdown;
 
   const applyProgressStyle = () => {
-    progressRing?.classList.toggle("line", getThemeSettings().linearProgress === true);
+    elements.progressRing?.classList.toggle("line", getThemeSettings().linearProgress === true);
   };
 
   if (linearProgress) {
@@ -301,19 +103,19 @@ function syncTrackerDisplayControls() {
 
 function updateSeasonOverrideUI() {
   const season = getSeason(document.documentElement.dataset.season);
-  const note = document.getElementById("seasonOverrideNote");
-  const restore = document.getElementById("seasonRestoreNormal");
   const locked = Boolean(season);
 
-  if (note) {
-    note.textContent = season ? `${season.label} is overriding your normal theme.` : "";
-    note.classList.toggle("hidden", !season);
+  if (elements.seasonOverrideNote) {
+    elements.seasonOverrideNote.textContent = season
+      ? `${season.label} is overriding your normal theme.`
+      : "";
+    elements.seasonOverrideNote.classList.toggle("hidden", !season);
   }
 
-  restore?.classList.toggle("hidden", !season);
+  elements.seasonRestoreNormal?.classList.toggle("hidden", !season);
 
-  for (const id of ["textColorSection", "backgroundColorSection"]) {
-    const section = document.getElementById(id);
+  for (const id of SEASON_LOCKED_SECTIONS) {
+    const section = byId(id);
     if (!section) continue;
 
     section.classList.toggle("season-locked", locked);
@@ -329,7 +131,7 @@ function updateSeasonOverrideUI() {
 }
 
 function buildSeasonOptions() {
-  const select = document.getElementById("themeSeason");
+  const select = elements.themeSeason;
   if (!select) return;
 
   for (const option of select.querySelectorAll("option[data-season]")) {
@@ -351,13 +153,15 @@ function buildSeasonOptions() {
   select.value = stored === "off" || getSeason(stored) ? stored : "auto";
 }
 
-export function refreshSeasonOptions() {
+export function refreshSeasonUI() {
   buildSeasonOptions();
+  updateSeasonOverrideUI();
+  refreshColorControls();
 }
 
 function syncSeasonControls() {
-  const select = document.getElementById("themeSeason");
-  const effects = document.getElementById("seasonEffects");
+  const select = elements.themeSeason;
+  const effects = elements.seasonEffects;
 
   if (select) {
     buildSeasonOptions();
@@ -365,13 +169,7 @@ function syncSeasonControls() {
     select.addEventListener("change", () => {
       updateThemeSettings({ season: select.value });
       applyTheme();
-      updateSeasonOverrideUI();
-
-      requestAnimationFrame(() => {
-        syncColorControlsFromCss("themeText", "--text");
-        syncColorControlsFromCss("themeBackground", "--background");
-        updateContrastWarning();
-      });
+      refreshSeasonUI();
     });
   }
 
@@ -392,54 +190,29 @@ function resetColorsAndFont() {
   root.style.removeProperty("--background");
   root.style.removeProperty("--font-family");
 
-  document.getElementById("customGoogleFont")?.remove();
+  byId("customGoogleFont")?.remove();
 
-  const fontInput = document.getElementById("themeFont");
-  if (fontInput) fontInput.value = "";
+  if (elements.fontInput) elements.fontInput.value = "";
 }
 
-function syncColorControlsAfterReset(prefix, hex) {
-  const rgb = hexToRgb(hex);
-  if (!rgb) return;
-
-  const red = document.getElementById(`${prefix}R`);
-  const green = document.getElementById(`${prefix}G`);
-  const blue = document.getElementById(`${prefix}B`);
-
-  const redOutput = document.getElementById(`${prefix}ROutput`);
-  const greenOutput = document.getElementById(`${prefix}GOutput`);
-  const blueOutput = document.getElementById(`${prefix}BOutput`);
-
-  const hexInput = document.getElementById(`${prefix}Hex`);
-  const swatch = document.getElementById(`${prefix}Swatch`);
-  const preview = document.getElementById(`${prefix}Preview`);
-
-  const values = {
-    r: rgb.r,
-    g: rgb.g,
-    b: rgb.b,
-  };
-
-  if (red) red.value = values.r;
-  if (green) green.value = values.g;
-  if (blue) blue.value = values.b;
-
-  if (redOutput) redOutput.value = values.r;
-  if (greenOutput) greenOutput.value = values.g;
-  if (blueOutput) blueOutput.value = values.b;
-
-  const resolvedHex = rgbToHex(values);
-
-  if (hexInput) hexInput.value = resolvedHex;
-  if (swatch) swatch.value = resolvedHex;
-
-  if (preview) {
-    preview.style.backgroundColor = resolvedHex;
-  }
+function resetToMode(mode) {
+  resetThemeToMode(mode);
+  resetColorsAndFont();
+  applyTheme();
+  refreshSeasonUI();
 }
 
-function syncColorControlsFromCss(prefix, cssVariable) {
-  syncColorControlsAfterReset(prefix, rgbToHex(readCssColor(cssVariable)));
+async function resetAllSettings() {
+  await Promise.race([
+    resetNotificationSettings(),
+    new Promise((resolve) => setTimeout(resolve, 3000)),
+  ]);
+
+  clearStoredSettings([INSTALLATION_STORAGE_KEY]);
+
+  await Promise.race([resetBackgroundImage(), new Promise((resolve) => setTimeout(resolve, 3000))]);
+
+  window.location.reload();
 }
 
 export function initThemeCustomizer() {
@@ -447,191 +220,174 @@ export function initThemeCustomizer() {
 
   if (getThemeSettings().font) {
     setGoogleFont(getThemeSettings().font, false);
+
+    if (elements.fontInput) elements.fontInput.value = getThemeSettings().font;
   }
 
   syncEndingEmphasisControl();
   syncTrackerDisplayControls();
   syncSeasonControls();
+  initBackgroundImage();
 
-  document.getElementById("seasonRestoreNormal")?.addEventListener("click", () => {
-    updateThemeSettings({ season: "off" });
-    applyTheme();
-
-    const seasonSelect = document.getElementById("themeSeason");
-    if (seasonSelect) seasonSelect.value = "off";
-
-    updateSeasonOverrideUI();
-
-    requestAnimationFrame(() => {
-      syncColorControlsFromCss("themeText", "--text");
-      syncColorControlsFromCss("themeBackground", "--background");
-      updateContrastWarning();
-    });
-  });
-
-  const toggle = document.getElementById("themeCustomizerToggle");
-  const panel = document.getElementById("themeCustomizerPanel");
-  const close = document.getElementById("themeCustomizerClose");
-
-  const fontInput = document.getElementById("themeFont");
-  const fontApply = document.getElementById("themeFontApply");
-  const fontReset = document.getElementById("themeFontReset");
-
-  if (!panel || !toggle) return;
-
-  if (getThemeSettings().font && fontInput) {
-    fontInput.value = getThemeSettings().font;
-  }
-
-  function setOpen(open) {
-    panel.classList.toggle("hidden", !open);
-    toggle.setAttribute("aria-expanded", String(open));
-
-    if (open) {
+  createDialog({
+    container: elements.settingsPanel,
+    opener: elements.settingsToggle,
+    closeButton: elements.settingsClose,
+    dismissOnBackdrop: false,
+    onOpen: () => {
       updateSeasonOverrideUI();
       syncColorControlsFromCss("themeText", "--text");
       syncColorControlsFromCss("themeBackground", "--background");
-      updateContrastWarning();
-
-      close?.focus();
-    }
-  }
-
-  toggle.addEventListener("click", () => {
-    setOpen(panel.classList.contains("hidden"));
+    },
   });
 
-  close?.addEventListener("click", () => {
-    setOpen(false);
-    toggle.focus();
+  createDialog({
+    container: elements.resetConfirmOverlay,
+    opener: elements.resetAll,
+    closeButton: elements.resetConfirmCancel,
+    initialFocus: elements.resetConfirmCancel,
   });
 
-  function openResetConfirm() {
-    resetConfirmOverlay?.classList.remove("hidden");
-    resetConfirmCancel?.focus();
-  }
-
-  function closeResetConfirm() {
-    resetConfirmOverlay?.classList.add("hidden");
-    resetAll?.focus();
-  }
-
-  async function resetAllSettings() {
-    await Promise.race([
-      resetNotificationSettings(),
-      new Promise((resolve) => setTimeout(resolve, 3000)),
-    ]);
-
-    clearStoredSettings([INSTALLATION_STORAGE_KEY]);
-    window.location.reload();
-  }
-
-  resetAll?.addEventListener("click", openResetConfirm);
-
-  resetConfirmCancel?.addEventListener("click", closeResetConfirm);
-
-  resetConfirmOverlay?.addEventListener("click", (event) => {
-    if (event.target === resetConfirmOverlay) closeResetConfirm();
-  });
-
-  resetConfirmAccept?.addEventListener("click", () => {
-    resetConfirmAccept.disabled = true;
-    void resetAllSettings();
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-
-    if (resetConfirmOverlay && !resetConfirmOverlay.classList.contains("hidden")) {
-      closeResetConfirm();
-      return;
-    }
-
-    if (!panel.classList.contains("hidden")) {
-      setOpen(false);
-      toggle.focus();
-    }
+  elements.seasonRestoreNormal?.addEventListener("click", () => {
+    updateThemeSettings({ season: "off" });
+    applyTheme();
+    refreshSeasonUI();
   });
 
   function applyFontFromInput() {
-    const fontName = fontInput?.value.trim();
+    const fontName = elements.fontInput?.value.trim();
 
-    if (fontName) {
-      setGoogleFont(fontName);
-    }
+    if (fontName) setGoogleFont(fontName);
   }
 
-  fontApply?.addEventListener("click", applyFontFromInput);
+  elements.fontApply?.addEventListener("click", applyFontFromInput);
 
-  fontInput?.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      applyFontFromInput();
-    }
+  elements.fontInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") applyFontFromInput();
   });
 
-  fontReset?.addEventListener("click", resetGoogleFont);
+  elements.fontReset?.addEventListener("click", resetGoogleFont);
 
-  setupColorControl({
-    key: "textColor",
-    cssVariable: "--text",
-    prefix: "themeText",
-  });
-
+  setupColorControl({ key: "textColor", cssVariable: "--text", prefix: "themeText" });
   setupColorControl({
     key: "backgroundColor",
     cssVariable: "--background",
     prefix: "themeBackground",
   });
 
-  updateContrastWarning();
+  elements.resetLight?.addEventListener("click", () => resetToMode("light"));
+  elements.resetDark?.addEventListener("click", () => resetToMode("dark"));
 
-  resetLight?.addEventListener("click", () => {
-    replaceThemeSettings({
-      mode: "light",
-      endingEmphasis: getThemeSettings().endingEmphasis,
-      linearProgress: getThemeSettings().linearProgress,
-      endOfDayCountdown: getThemeSettings().endOfDayCountdown,
-      season: "off",
-      seasonEffects: getThemeSettings().seasonEffects,
-    });
-
-    resetColorsAndFont();
-    applyTheme();
-
-    const lightSeasonSelect = document.getElementById("themeSeason");
-    if (lightSeasonSelect) lightSeasonSelect.value = "off";
-
-    updateSeasonOverrideUI();
-
-    requestAnimationFrame(() => {
-      syncColorControlsFromCss("themeText", "--text");
-      syncColorControlsFromCss("themeBackground", "--background");
-      updateContrastWarning();
-    });
+  elements.resetConfirmAccept?.addEventListener("click", () => {
+    if (elements.resetConfirmAccept) elements.resetConfirmAccept.disabled = true;
+    void resetAllSettings();
   });
 
-  resetDark?.addEventListener("click", () => {
-    replaceThemeSettings({
-      mode: "dark",
-      endingEmphasis: getThemeSettings().endingEmphasis,
-      linearProgress: getThemeSettings().linearProgress,
-      endOfDayCountdown: getThemeSettings().endOfDayCountdown,
-      season: "off",
-      seasonEffects: getThemeSettings().seasonEffects,
-    });
+  refreshColorControls();
+}
+const FALLBACK_COLOUR = { r: 0, g: 0, b: 0 };
 
-    resetColorsAndFont();
+function readCssColor(variable) {
+  return parseColor(getComputedStyle(root).getPropertyValue(variable)) ?? FALLBACK_COLOUR;
+}
+
+function syncControls(prefix, rgb) {
+  const fields = {
+    red: byId(`${prefix}R`),
+    green: byId(`${prefix}G`),
+    blue: byId(`${prefix}B`),
+    redOutput: byId(`${prefix}ROutput`),
+    greenOutput: byId(`${prefix}GOutput`),
+    blueOutput: byId(`${prefix}BOutput`),
+    hexInput: byId(`${prefix}Hex`),
+    swatch: byId(`${prefix}Swatch`),
+    preview: byId(`${prefix}Preview`),
+  };
+
+  const values = { r: rgb.r, g: rgb.g, b: rgb.b };
+
+  if (fields.red) fields.red.value = String(values.r);
+  if (fields.green) fields.green.value = String(values.g);
+  if (fields.blue) fields.blue.value = String(values.b);
+
+  if (fields.redOutput) fields.redOutput.value = String(values.r);
+  if (fields.greenOutput) fields.greenOutput.value = String(values.g);
+  if (fields.blueOutput) fields.blueOutput.value = String(values.b);
+
+  const hex = rgbToHex(values);
+
+  if (fields.hexInput) fields.hexInput.value = hex;
+  if (fields.swatch) fields.swatch.value = hex;
+  if (fields.preview) fields.preview.style.backgroundColor = hex;
+}
+
+export function syncColorControlsFromCss(prefix, cssVariable) {
+  syncControls(prefix, readCssColor(cssVariable));
+}
+
+export function refreshColorControls() {
+  requestAnimationFrame(() => {
+    syncColorControlsFromCss("themeText", "--text");
+    syncColorControlsFromCss("themeBackground", "--background");
+  });
+}
+
+export function setupColorControl({ key, cssVariable, prefix }) {
+  const red = byId(`${prefix}R`);
+  const green = byId(`${prefix}G`);
+  const blue = byId(`${prefix}B`);
+  const hexInput = byId(`${prefix}Hex`);
+  const redOutput = byId(`${prefix}ROutput`);
+  const greenOutput = byId(`${prefix}GOutput`);
+  const blueOutput = byId(`${prefix}BOutput`);
+  const swatch = byId(`${prefix}Swatch`);
+  const resetButton = byId(`${prefix}Reset`);
+
+  if (!red || !green || !blue || !hexInput || !redOutput || !greenOutput || !blueOutput) {
+    return;
+  }
+
+  function apply(rgb) {
+    root.style.setProperty(cssVariable, rgbToHex(rgb));
+
+    updateThemeSettings({ [key]: rgbToHex(rgb) });
     applyTheme();
 
-    const darkSeasonSelect = document.getElementById("themeSeason");
-    if (darkSeasonSelect) darkSeasonSelect.value = "off";
+    syncControls(prefix, rgb);
+  }
 
-    updateSeasonOverrideUI();
-
-    requestAnimationFrame(() => {
-      syncColorControlsFromCss("themeText", "--text");
-      syncColorControlsFromCss("themeBackground", "--background");
-      updateContrastWarning();
+  for (const slider of [red, green, blue]) {
+    slider.addEventListener("input", () => {
+      apply({ r: Number(red.value), g: Number(green.value), b: Number(blue.value) });
     });
+  }
+
+  hexInput.addEventListener("input", () => {
+    const rgb = hexToRgb(hexInput.value);
+
+    if (rgb) apply(rgb);
   });
+
+  hexInput.addEventListener("blur", () => {
+    const rgb = hexToRgb(hexInput.value);
+
+    syncControls(prefix, rgb ?? readCssColor(cssVariable));
+  });
+
+  swatch?.addEventListener("input", () => {
+    const rgb = hexToRgb(swatch.value);
+
+    if (rgb) apply(rgb);
+  });
+
+  resetButton?.addEventListener("click", () => {
+    root.style.removeProperty(cssVariable);
+
+    updateThemeSettings({ [key]: null });
+    applyTheme();
+
+    requestAnimationFrame(() => syncControls(prefix, readCssColor(cssVariable)));
+  });
+
+  syncControls(prefix, readCssColor(cssVariable));
 }

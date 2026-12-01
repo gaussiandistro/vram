@@ -1,6 +1,6 @@
 import { logError } from "./logger.js";
-import { getLunchChoicesByScheduleCode } from "./lunchChoice.js";
-import { loadStorage, saveStorage } from "./storage.js";
+import { getLunchChoicesByScheduleCode } from "./schedule.js";
+import { loadJSON, loadStorage, saveJSON, saveStorage } from "./storage.js";
 import { supabase, VAPID_PUBLIC_KEY } from "./supabase.js";
 
 const NOTIF_STORAGE_KEY = "vram-notifs";
@@ -17,14 +17,7 @@ export const DEFAULT_NOTIF_SETTINGS = {
 export let notifSettings = loadNotifSettings();
 
 function loadNotifSettings() {
-  try {
-    return {
-      ...DEFAULT_NOTIF_SETTINGS,
-      ...(JSON.parse(loadStorage(NOTIF_STORAGE_KEY)) || {}),
-    };
-  } catch {
-    return { ...DEFAULT_NOTIF_SETTINGS };
-  }
+  return { ...DEFAULT_NOTIF_SETTINGS, ...loadJSON(NOTIF_STORAGE_KEY) };
 }
 
 function getInstallationToken() {
@@ -42,8 +35,8 @@ function getInstallationToken() {
   }
 }
 
-export function saveNotifSettings() {
-  saveStorage(NOTIF_STORAGE_KEY, JSON.stringify(notifSettings));
+export async function saveNotifSettings() {
+  saveJSON(NOTIF_STORAGE_KEY, notifSettings);
 
   return syncNotificationPreferences().catch((error) => {
     logError("Failed to sync notification preferences.", error);
@@ -151,13 +144,13 @@ export async function enableNotifications() {
 
   await registerPushSubscription();
   notifSettings.enabled = true;
-  saveNotifSettings();
+  await saveNotifSettings();
   return true;
 }
 
 export function disableNotifications() {
   notifSettings.enabled = false;
-  saveNotifSettings();
+  void saveNotifSettings();
 }
 
 export async function resetNotificationSettings() {

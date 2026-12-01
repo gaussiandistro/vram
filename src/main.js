@@ -1,18 +1,19 @@
 import "./style.css";
+import "./seasonal.css";
+
+import decorMarkup from "./season-decor.html?raw";
 
 import {
   applySimulatedTime,
   currentDateTime,
+  dateKey,
   resetSimulatedTime,
   setClockFormat,
+  toInputTime,
 } from "./clock.js";
-
+import { createDialog } from "./dialog.js";
+import { elements, notificationCheckboxes } from "./elements.js";
 import { logError } from "./logger.js";
-
-import { setLunchChoice } from "./lunchChoice.js";
-
-import { getMotd, loadMotd } from "./motd.js";
-
 import {
   disableNotifications,
   enableNotifications,
@@ -21,31 +22,22 @@ import {
   saveNotifSettings,
   syncNotificationPreferences,
 } from "./notifications.js";
-
 import {
-  elements,
   renderDailyMessage,
   renderDayMessage,
-  renderSchedule,
   updateClockFormatControl,
   updateDevStatus,
   updateMainTracker,
   updateNotificationUI,
 } from "./render.js";
-
-import { initPumpkinPact } from "./pumpkinPact.js";
-
-import { initPumpkinPie } from "./pumpkinPie.js";
-
-import { loadScheduleData } from "./schedule.js";
-
+import { loadScheduleData, setLunchChoice } from "./schedule.js";
+import { renderSchedule } from "./scheduleView.js";
+import { initPumpkinPact, initPumpkinPie, initThanksgivingTurkey } from "./seasonal.js";
+import { getMotd, loadMotd } from "./supabase.js";
 import { applyTheme, initTheme } from "./themeApply.js";
-
 import { initThemeCustomizer } from "./themeCustomizer.js";
 
-import { initThanksgivingTurkey } from "./thanksgivingTurkey.js";
-
-import { toInputDate, toInputTime } from "./time.js";
+document.body.insertAdjacentHTML("afterbegin", decorMarkup);
 
 updateClockFormatControl();
 initTheme();
@@ -53,6 +45,12 @@ initThemeCustomizer();
 initPumpkinPact();
 initPumpkinPie();
 initThanksgivingTurkey();
+
+createDialog({
+  container: elements.changelogModal,
+  opener: elements.changelogToggle,
+  closeButton: elements.changelogClose,
+});
 
 elements.clockFormatToggle?.addEventListener("change", () => {
   setClockFormat(elements.clockFormatToggle.checked ? "24" : "12");
@@ -74,17 +72,11 @@ for (const selector of Object.values(elements.lunchSelectors)) {
   selector?.addEventListener("change", () => {
     const dayType = selector === elements.lunchSelectors.Blue ? "Blue" : "White";
     setLunchChoice(dayType, selector.value || null);
-    saveNotifSettings();
+    void saveNotifSettings();
     renderSchedule(currentDateTime(), true);
     updateEverything();
   });
 }
-
-const NOTIF_CHECKBOXES = [
-  [elements.notifPeriodEnd, "periodEnd"],
-  [elements.notifLunchEnd, "lunchEnd"],
-  [elements.notifUpcoming, "upcoming"],
-];
 
 elements.notifEnable?.addEventListener("change", async () => {
   if (!elements.notifEnable.checked) {
@@ -103,10 +95,10 @@ elements.notifEnable?.addEventListener("change", async () => {
   updateNotificationUI();
 });
 
-for (const [checkbox, key] of NOTIF_CHECKBOXES)
+for (const [checkbox, key] of notificationCheckboxes)
   checkbox?.addEventListener("change", () => {
     notifSettings[key] = checkbox.checked;
-    saveNotifSettings();
+    void saveNotifSettings();
     updateNotificationUI();
   });
 
@@ -155,7 +147,7 @@ window.addEventListener("focus", () => {
 if (import.meta.env.DEV && elements.devPanel) {
   const now = new Date();
   elements.devPanel.classList.remove("hidden");
-  if (elements.devDate) elements.devDate.value = toInputDate(now);
+  if (elements.devDate) elements.devDate.value = dateKey(now);
   if (elements.devTime) elements.devTime.value = toInputTime(now);
 
   elements.devApply?.addEventListener("click", () => {
@@ -176,7 +168,7 @@ if (import.meta.env.DEV && elements.devPanel) {
   elements.devReset?.addEventListener("click", () => {
     resetSimulatedTime();
     applyTheme();
-    if (elements.devDate) elements.devDate.value = toInputDate(new Date());
+    if (elements.devDate) elements.devDate.value = dateKey(new Date());
     if (elements.devTime) elements.devTime.value = toInputTime(new Date());
     updateDevStatus();
     updateEverything();
@@ -212,33 +204,3 @@ void (async () => {
     logError("Service worker / push subscription setup failed.", error);
   }
 })();
-
-const changelogToggle = document.getElementById("changelogToggle");
-const changelogModal = document.getElementById("changelogModal");
-const changelogClose = document.getElementById("changelogClose");
-
-function openChangelog() {
-  changelogModal?.classList.remove("hidden");
-  changelogClose?.focus();
-}
-
-function closeChangelog() {
-  changelogModal?.classList.add("hidden");
-  changelogToggle?.focus();
-}
-
-changelogToggle?.addEventListener("click", openChangelog);
-
-changelogClose?.addEventListener("click", closeChangelog);
-
-changelogModal?.addEventListener("click", (event) => {
-  if (event.target === changelogModal) {
-    closeChangelog();
-  }
-});
-
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && changelogModal && !changelogModal.classList.contains("hidden")) {
-    closeChangelog();
-  }
-});
