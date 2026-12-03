@@ -44,7 +44,7 @@ function beginRename(item, nameSpan) {
   const input = document.createElement("input");
   input.type = "text";
   input.className = "name-input";
-  input.maxLength = 100;
+  input.maxLength = 1000;
   input.value = getCustomName(item.id) || "";
   input.placeholder = item.name;
   input.setAttribute("aria-label", `Rename ${displayName(item)}`);
